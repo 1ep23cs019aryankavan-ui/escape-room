@@ -1,0 +1,1140 @@
+     1→     1→'use client';
+     2→     2→
+     3→     3→import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+     4→     4→import { motion, AnimatePresence } from 'framer-motion';
+     5→     5→import {
+     6→     6→  Settings, CheckCircle2, Trash2, Shield, Zap, Clock,
+     7→     7→  Lock, ChevronRight, Trophy, AlertTriangle, ArrowLeft,
+     8→     8→  Eye, EyeOff, Sparkles, Terminal, BookOpen,
+     9→     9→} from 'lucide-react';
+    10→    10→import { Button } from '@/components/ui/button';
+    11→    11→import { Input } from '@/components/ui/input';
+    12→    12→import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+    13→    13→import { Badge } from '@/components/ui/badge';
+    14→    14→import { Separator } from '@/components/ui/separator';
+    15→    15→import {
+    16→    16→  Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+    17→    17→} from '@/components/ui/table';
+    18→    18→import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
+    19→    19→import dynamic from 'next/dynamic';
+    20→    20→
+    21→    21→// ==================== STORE IMPORTS ====================
+    22→    22→import {
+    23→    23→  useGameStore,
+    24→    24→  LEVEL_CONFIG,
+    25→    25→  PUZZLE_CONFIGS,
+    26→    26→  HINT_COSTS,
+    27→    27→  GAME_DURATION,
+    28→    28→  ADMIN_PASSWORD,
+    29→    29→  formatTime,
+    30→    30→  getTotalScore,
+    31→    31→  getTotalHintsUsed,
+    32→    32→  type TeamData,
+    33→    33→} from '@/lib/gameStore';
+    34→    34→
+    35→    35→// PuzzleProps defined locally since puzzle components are external
+    36→    36→interface PuzzleProps {
+    37→    37→  onComplete: () => void;
+    38→    38→  hintsUsed: number;
+    39→    39→  currentScore: number;
+    40→    40→  baseScore: number;
+    41→    41→  disabled: boolean;
+    42→    42→  teamId: string;
+    43→    43→}
+    44→    44→
+    45→    45→// ==================== PUZZLE COMPONENTS (DYNAMIC) ====================
+    46→    46→
+    47→    47→function PuzzleLoading() {
+    48→    48→  return (
+    49→    49→    <div className="flex items-center justify-center h-48 text-muted-foreground gap-3">
+    50→    50→      <div className="animate-spin h-6 w-6 border-2 border-purple-500 border-t-transparent rounded-full" />
+    51→    51→      <span className="font-terminal text-sm">Initializing puzzle module...</span>
+    52→    52→    </div>
+    53→    53→  );
+    54→    54→}
+    55→    55→
+    56→    56→function PuzzleFallback({ puzzleId }: { puzzleId: string }) {
+    57→    57→  return (
+    58→    58→    <div className="flex flex-col items-center justify-center h-48 text-muted-foreground gap-2">
+    59→    59→      <Terminal className="h-8 w-8 opacity-40" />
+    60→    60→      <span className="font-terminal text-sm">Puzzle [{puzzleId}] not yet loaded</span>
+    61→    61→    </div>
+    62→    62→  );
+    63→    63→}
+    64→    64→
+    65→    65→const loadPuzzle = (name: string) =>
+    66→    66→  dynamic<PuzzleProps>(
+    67→    67→    () =>
+    68→    68→      import(`@/components/game/puzzles/${name}`).then((m) => {
+    69→    69→        if (m.default) return m;
+    70→    70→        throw new Error('No default export');
+    71→    71→      }).catch(() => () => <PuzzleFallback puzzleId={name} />),
+    72→    72→    { ssr: false, loading: () => <PuzzleLoading /> }
+    73→    73→  );
+    74→    74→
+    75→    75→const BinaryClockPuzzle = loadPuzzle('BinaryClockPuzzle');
+    76→    76→const NetworkPathPuzzle = loadPuzzle('NetworkPathPuzzle');
+    77→    77→const ConveyorBeltPuzzle = loadPuzzle('ConveyorBeltPuzzle');
+    78→    78→const SpaceDockPuzzle = loadPuzzle('SpaceDockPuzzle');
+    79→    79→const PythonDebugPuzzle = loadPuzzle('PythonDebugPuzzle');
+    80→    80→const PythonStringPuzzle = loadPuzzle('PythonStringPuzzle');
+    81→    81→const FilePathPuzzle = loadPuzzle('FilePathPuzzle');
+    82→    82→const MathMazePuzzle = loadPuzzle('MathMazePuzzle');
+    83→    83→const KeypadCrackerPuzzle = loadPuzzle('KeypadCrackerPuzzle');
+    84→    84→const PatchWirePuzzle = loadPuzzle('PatchWirePuzzle');
+    85→    85→
+    86→    86→const PUZZLE_MAP: Record<string, React.ComponentType<PuzzleProps>> = {
+    87→    87→  'L1.1': BinaryClockPuzzle,
+    88→    88→  'L1.2': NetworkPathPuzzle,
+    89→    89→  'L2.1': ConveyorBeltPuzzle,
+    90→    90→  'L2.2': SpaceDockPuzzle,
+    91→    91→  'L2.3': PythonDebugPuzzle,
+    92→    92→  'L3.1': PythonStringPuzzle,
+    93→    93→  'L3.2': FilePathPuzzle,
+    94→    94→  'L3.3': MathMazePuzzle,
+    95→    95→  'L4.1': KeypadCrackerPuzzle,
+    96→    96→  'L4.2': PatchWirePuzzle,
+    97→    97→};
+    98→    98→
+    99→    99→// ==================== ANIMATION VARIANTS ====================
+   100→   100→
+   101→   101→const pageVariants = {
+   102→   102→  initial: { opacity: 0, y: 20 },
+   103→   103→  animate: { opacity: 1, y: 0, transition: { duration: 0.4, ease: 'easeOut' as const } },
+   104→   104→  exit: { opacity: 0, y: -20, transition: { duration: 0.25 } },
+   105→   105→};
+   106→   106→
+   107→   107→const modalVariants = {
+   108→   108→  initial: { opacity: 0, scale: 0.9 },
+   109→   109→  animate: { opacity: 1, scale: 1, transition: { duration: 0.35, ease: 'easeOut' as const } },
+   110→   110→  exit: { opacity: 0, scale: 0.9, transition: { duration: 0.2 } },
+   111→   111→};
+   112→   112→
+   113→   113→const overlayVariants = {
+   114→   114→  initial: { opacity: 0 },
+   115→   115→  animate: { opacity: 1, transition: { duration: 0.3 } },
+   116→   116→  exit: { opacity: 0, transition: { duration: 0.2 } },
+   117→   117→};
+   118→   118→
+   119→   119→// ==================== HELPER: MAX SCORE ====================
+   120→   120→const MAX_SCORE = Object.values(PUZZLE_CONFIGS).reduce((sum, p) => sum + p.baseScore, 0);
+   121→   121→
+   122→   122→// ==================== MAIN PAGE COMPONENT ====================
+   123→   123→
+   124→   124→export default function Home() {
+   125→   125→  // ---- Store State ----
+   126→   126→  const phase = useGameStore((s) => s.phase);
+   127→   127→  const teamId = useGameStore((s) => s.teamId);
+   128→   128→  const teamName = useGameStore((s) => s.teamName);
+   129→   129→  const startTime = useGameStore((s) => s.startTime);
+   130→   130→  const currentLevel = useGameStore((s) => s.currentLevel);
+   131→   131→  const currentPuzzle = useGameStore((s) => s.currentPuzzle);
+   132→   132→  const levelCodes = useGameStore((s) => s.levelCodes);
+   133→   133→  const showLevelCode = useGameStore((s) => s.showLevelCode);
+   134→   134→  const showFinalVault = useGameStore((s) => s.showFinalVault);
+   135→   135→  const puzzles = useGameStore((s) => s.puzzles);
+   136→   136→  const allTeams = useGameStore((s) => s.allTeams);
+   137→   137→
+   138→   138→  // ---- Store Actions ----
+   139→   139→  const startGame = useGameStore((s) => s.startGame);
+   140→   140→  const requestHint = useGameStore((s) => s.useHint);
+   141→   141→  const completePuzzle = useGameStore((s) => s.completePuzzle);
+   142→   142→  const advanceToNext = useGameStore((s) => s.advanceToNext);
+   143→   143→  const goToLevel = useGameStore((s) => s.goToLevel);
+   144→   144→  const submitVault = useGameStore((s) => s.submitVault);
+   145→   145→  const handleTimeout = useGameStore((s) => s.handleTimeout);
+   146→   146→  const setPhase = useGameStore((s) => s.setPhase);
+   147→   147→  const setShowLevelCode = useGameStore((s) => s.setShowLevelCode);
+   148→   148→  const refreshTeams = useGameStore((s) => s.refreshTeams);
+   149→   149→  const deleteTeam = useGameStore((s) => s.deleteTeam);
+   150→   150→
+   151→   151→  // ---- Local State ----
+   152→   152→  const [teamNameInput, setTeamNameInput] = useState('');
+   153→   153→  const [adminPassword, setAdminPassword] = useState('');
+   154→   154→  const [adminAuthenticated, setAdminAuthenticated] = useState(false);
+   155→   155→  const [showAdminPassword, setShowAdminPassword] = useState(false);
+   156→   156→  const [vaultCode, setVaultCode] = useState('');
+   157→   157→  const [vaultError, setVaultError] = useState(false);
+   158→   158→  const [timeRemaining, setTimeRemaining] = useState(GAME_DURATION);
+   159→   159→  const timeoutHandledRef = useRef(false);
+   160→   160→
+   161→   161→  // ---- Derived Values ----
+   162→   162→  const levelIdx = currentLevel - 1;
+   163→   163→  const currentLevelConfig = LEVEL_CONFIG[levelIdx];
+   164→   164→  const currentPuzzleId = currentLevelConfig?.puzzles[currentPuzzle] || '';
+   165→   165→  const currentPuzzleConfig = PUZZLE_CONFIGS[currentPuzzleId];
+   166→   166→  const currentPuzzleState = puzzles[currentPuzzleId];
+   167→   167→
+   168→   168→  const isLevelCompleted = useCallback(
+   169→   169→    (idx: number) => {
+   170→   170→      const lvl = LEVEL_CONFIG[idx];
+   171→   171→      if (!lvl) return false;
+   172→   172→      return lvl.puzzles.every((pid) => puzzles[pid]?.completed);
+   173→   173→    },
+   174→   174→    [puzzles]
+   175→   175→  );
+   176→   176→
+   177→   177→  const isLevelLocked = useCallback(
+   178→   178→    (idx: number) => {
+   179→   179→      if (idx === 0) return false;
+   180→   180→      return !isLevelCompleted(idx - 1);
+   181→   181→    },
+   182→   182→    [isLevelCompleted]
+   183→   183→  );
+   184→   184→
+   185→   185→  // ---- Particles for Landing ----
+   186→   186→  const landingParticles = useMemo(
+   187→   187→    () =>
+   188→   188→      Array.from({ length: 25 }, (_, i) => ({
+   189→   189→        id: i,
+   190→   190→        left: Math.random() * 100,
+   191→   191→        top: Math.random() * 100,
+   192→   192→        delay: Math.random() * 5,
+   193→   193→        duration: 3 + Math.random() * 4,
+   194→   194→        size: 3 + Math.random() * 10,
+   195→   195→        opacity: 0.08 + Math.random() * 0.2,
+   196→   196→      })),
+   197→   197→    []
+   198→   198→  );
+   199→   199→
+   200→   200→  // ---- Confetti for Escape ----
+   201→   201→  const confettiParticles = useMemo(
+   202→   202→    () =>
+   203→   203→      Array.from({ length: 60 }, (_, i) => ({
+   204→   204→        id: i,
+   205→   205→        left: Math.random() * 100,
+   206→   206→        delay: Math.random() * 4,
+   207→   207→        duration: 2 + Math.random() * 3,
+   208→   208→        color: ['#a855f7', '#22d3ee', '#f59e0b', '#10b981', '#f43f5e', '#8b5cf6'][i % 6],
+   209→   209→        size: 5 + Math.random() * 8,
+   210→   210→      })),
+   211→   211→    []
+   212→   212→  );
+   213→   213→
+   214→   214→  // ==================== TIMER EFFECT ====================
+   215→   215→  useEffect(() => {
+   216→   216→    if (phase !== 'playing' || !startTime) {
+   217→   217→      setTimeRemaining(GAME_DURATION);
+   218→   218→      return;
+   219→   219→    }
+   220→   220→
+   221→   221→    timeoutHandledRef.current = false;
+   222→   222→
+   223→   223→    const update = () => {
+   224→   224→      const remaining = GAME_DURATION - (Date.now() - startTime) / 1000;
+   225→   225→      if (remaining <= 0 && !timeoutHandledRef.current) {
+   226→   226→        timeoutHandledRef.current = true;
+   227→   227→        setTimeRemaining(0);
+   228→   228→        handleTimeout();
+   229→   229→        return;
+   230→   230→      }
+   231→   231→      setTimeRemaining(Math.max(0, remaining));
+   232→   232→    };
+   233→   233→
+   234→   234→    update();
+   235→   235→    const interval = setInterval(update, 1000);
+   236→   236→    return () => clearInterval(interval);
+   237→   237→  }, [phase, startTime, handleTimeout]);
+   238→   238→
+   239→   239→  // ==================== CROSS-TAB MARQUEE EFFECT ====================
+   240→   240→  useEffect(() => {
+   241→   241→    refreshTeams();
+   242→   242→    const handler = () => refreshTeams();
+   243→   243→    window.addEventListener('storage', handler);
+   244→   244→    return () => window.removeEventListener('storage', handler);
+   245→   245→  }, [refreshTeams]);
+   246→   246→
+   247→   247→  // ==================== ADMIN PASSWORD HANDLER ====================
+   248→   248→  const handleAdminLogin = () => {
+   249→   249→    if (adminPassword === ADMIN_PASSWORD) {
+   250→   250→      setAdminAuthenticated(true);
+   251→   251→      refreshTeams();
+   252→   252→    }
+   253→   253→  };
+   254→   254→
+   255→   255→  // ==================== VAULT SUBMIT HANDLER ====================
+   256→   256→  const handleVaultSubmit = () => {
+   257→   257→    if (submitVault(vaultCode)) {
+   258→   258→      setVaultError(false);
+   259→   259→    } else {
+   260→   260→      setVaultError(true);
+   261→   261→      setTimeout(() => setVaultError(false), 600);
+   262→   262→    }
+   263→   263→  };
+   264→   264→
+   265→   265→  // ==================== LEVEL CODE PROCEED HANDLER ====================
+   266→   266→  const handleLevelCodeProceed = () => {
+   267→   267→    if (showLevelCode === LEVEL_CONFIG.length) {
+   268→   268→      // Last level → close popup, final vault shows automatically
+   269→   269→      setShowLevelCode(null);
+   270→   270→    } else {
+   271→   271→      advanceToNext();
+   272→   272→    }
+   273→   273→  };
+   274→   274→
+   275→   275→  // ==================== RETURN TO LOBBY ====================
+   276→   276→  const handleReturnToLobby = () => {
+   277→   277→    setPhase('landing');
+   278→   278→  };
+   279→   279→
+   280→   280→  // ==================== MARQUEE DATA ====================
+   281→   281→  const otherTeams = useMemo(() => {
+   282→   282→    return allTeams.filter((t) => t.teamId !== teamId);
+   283→   283→  }, [allTeams, teamId]);
+   284→   284→
+   285→   285→  const marqueeText = useMemo(() => {
+   286→   286→    if (otherTeams.length === 0) return '';
+   287→   287→    return otherTeams
+   288→   288→      .map((t) => {
+   289→   289→        const score = getTotalScore(t.puzzles);
+   290→   290→        const lvl = LEVEL_CONFIG[t.currentLevel - 1]?.name || `L${t.currentLevel}`;
+   291→   291→        let timeStr: string;
+   292→   292→        if (t.status === 'in_progress') {
+   293→   293→          const rem = Math.max(0, GAME_DURATION - (Date.now() - t.startTime) / 1000);
+   294→   294→          timeStr = formatTime(Math.floor(rem)) + ' left';
+   295→   295→        } else if (t.endTime) {
+   296→   296→          timeStr = formatTime(Math.floor((t.endTime - t.startTime) / 1000));
+   297→   297→        } else {
+   298→   298→          timeStr = '--:--:--';
+   299→   299→        }
+   300→   300→        return `${t.teamName} — ${score}pts — ${lvl} — ${timeStr}`;
+   301→   301→      })
+   302→   302→      .join('  |  ');
+   303→   303→  }, [otherTeams]);
+   304→   304→
+   305→   305→  // ==================== RENDER ====================
+   306→   306→  return (
+   307→   307→    <TooltipProvider delayDuration={200}>
+   308→   308→      <div className="min-h-screen flex flex-col bg-grid-pattern relative overflow-hidden">
+   309→   309→        <AnimatePresence mode="wait">
+   310→   310→
+   311→   311→          {/* ============================================================ */}
+   312→   312→          {/*                    LANDING PAGE                              */}
+   313→   313→          {/* ============================================================ */}
+   314→   314→          {phase === 'landing' && (
+   315→   315→            <motion.div
+   316→   316→              key="landing"
+   317→   317→              variants={pageVariants}
+   318→   318→              initial="initial"
+   319→   319→              animate="animate"
+   320→   320→              exit="exit"
+   321→   321→              className="flex-1 flex flex-col items-center justify-center px-4 py-12 relative"
+   322→   322→            >
+   323→   323→              {/* Background particles */}
+   324→   324→              {landingParticles.map((p) => (
+   325→   325→                <div
+   326→   326→                  key={p.id}
+   327→   327→                  className="absolute rounded-full bg-purple-500 animate-float-slow pointer-events-none"
+   328→   328→                  style={{
+   329→   329→                    left: `${p.left}%`,
+   330→   330→                    top: `${p.top}%`,
+   331→   331→                    width: p.size,
+   332→   332→                    height: p.size,
+   333→   333→                    opacity: p.opacity,
+   334→   334→                    animationDelay: `${p.delay}s`,
+   335→   335→                    animationDuration: `${p.duration}s`,
+   336→   336→                  }}
+   337→   337→                />
+   338→   338→              ))}
+   339→   339→
+   340→   340→              {/* Main content */}
+   341→   341→              <div className="relative z-10 flex flex-col items-center gap-8 max-w-2xl w-full">
+   342→   342→                {/* Logo / Icon */}
+   343→   343→                <motion.div
+   344→   344→                  initial={{ scale: 0, rotate: -180 }}
+   345→   345→                  animate={{ scale: 1, rotate: 0 }}
+   346→   346→                  transition={{ duration: 0.7, type: 'spring', stiffness: 150 }}
+   347→   347→                  className="mb-2"
+   348→   348→                >
+   349→   349→                  <div className="w-20 h-20 rounded-2xl bg-gradient-to-br from-purple-600 to-violet-800 flex items-center justify-center shadow-lg shadow-purple-500/30">
+   350→   350→                    <Terminal className="w-10 h-10 text-white" />
+   351→   351→                  </div>
+   352→   352→                </motion.div>
+   353→   353→
+   354→   354→                {/* Title */}
+   355→   355→                <div className="text-center">
+   356→   356→                  <h1 className="text-4xl sm:text-5xl md:text-6xl font-bold tracking-tight animate-glow text-neon-purple leading-tight">
+   357→   357→                    HACKOVERSE
+   358→   358→                  </h1>
+   359→   359→                  <div className="h-2" />
+   360→   360→                  <h2 className="text-xl sm:text-2xl md:text-3xl font-semibold text-purple-300/80 tracking-widest">
+   361→   361→                    CAMPUS TO CORPORATE
+   362→   362→                  </h2>
+   363→   363→                  <div className="h-4" />
+   364→   364→                  <p className="text-sm sm:text-base text-muted-foreground tracking-wide">
+   365→   365→                    A Technical Escape Room Challenge
+   366→   366→                  </p>
+   367→   367→                </div>
+   368→   368→
+   369→   369→                {/* Divider */}
+   370→   370→                <Separator className="w-48 bg-purple-500/20" />
+   371→   371→
+   372→   372→                {/* Team Name Input */}
+   373→   373→                <div className="w-full max-w-sm flex flex-col gap-3">
+   374→   374→                  <label className="text-sm text-muted-foreground text-center tracking-wide">
+   375→   375→                    Enter your team name to begin
+   376→   376→                  </label>
+   377→   377→                  <Input
+   378→   378→                    value={teamNameInput}
+   379→   379→                    onChange={(e) => setTeamNameInput(e.target.value)}
+   380→   380→                    onKeyDown={(e) => {
+   381→   381→                      if (e.key === 'Enter' && teamNameInput.trim().length >= 2) {
+   382→   382→                        startGame(teamNameInput.trim());
+   383→   383→                      }
+   384→   384→                    }}
+   385→   385→                    placeholder="Team Name..."
+   386→   386→                    className="font-terminal text-center text-lg h-12 bg-secondary/50 border-purple-500/20 focus:border-purple-500/50 placeholder:text-muted-foreground/40"
+   387→   387→                    maxLength={30}
+   388→   388→                  />
+   389→   389→                  <Button
+   390→   390→                    onClick={() => startGame(teamNameInput.trim())}
+   391→   391→                    disabled={teamNameInput.trim().length < 2}
+   392→   392→                    className="btn-glow h-12 text-base font-semibold tracking-wider"
+   393→   393→                  >
+   394→   394→                    <Zap className="w-4 h-4 mr-2" />
+   395→   395→                    ENTER THE VERSE
+   396→   396→                  </Button>
+   397→   397→                </div>
+   398→   398→
+   399→   399→                {/* Info badges */}
+   400→   400→                <div className="flex flex-wrap justify-center gap-2 text-xs text-muted-foreground">
+   401→   401→                  <span className="px-3 py-1 rounded-full border border-purple-500/20 bg-purple-500/5">
+   402→   402→                    10 Puzzles
+   403→   403→                  </span>
+   404→   404→                  <span className="px-3 py-1 rounded-full border border-purple-500/20 bg-purple-500/5">
+   405→   405→                    4 Levels
+   406→   406→                  </span>
+   407→   407→                  <span className="px-3 py-1 rounded-full border border-purple-500/20 bg-purple-500/5">
+   408→   408→                    2 Hours
+   409→   409→                  </span>
+   410→   410→                  <span className="px-3 py-1 rounded-full border border-purple-500/20 bg-purple-500/5">
+   411→   411→                    1600 Max Points
+   412→   412→                  </span>
+   413→   413→                </div>
+   414→   414→              </div>
+   415→   415→
+   416→   416→              {/* Settings gear - bottom right */}
+   417→   417→              <Tooltip>
+   418→   418→                <TooltipTrigger asChild>
+   419→   419→                  <button
+   420→   420→                    onClick={() => {
+   421→   421→                      setAdminAuthenticated(false);
+   422→   422→                      setAdminPassword('');
+   423→   423→                      setPhase('admin');
+   424→   424→                    }}
+   425→   425→                    className="absolute bottom-6 right-6 p-3 rounded-xl bg-secondary/50 border border-purple-500/10 hover:border-purple-500/30 transition-all hover:bg-secondary/80 text-muted-foreground hover:text-purple-400"
+   426→   426→                  >
+   427→   427→                    <Settings className="w-5 h-5" />
+   428→   428→                  </button>
+   429→   429→                </TooltipTrigger>
+   430→   430→                <TooltipContent side="left">
+   431→   431→                  <p>Admin Dashboard</p>
+   432→   432→                </TooltipContent>
+   433→   433→              </Tooltip>
+   434→   434→            </motion.div>
+   435→   435→          )}
+   436→   436→
+   437→   437→          {/* ============================================================ */}
+   438→   438→          {/*                    PLAYING PHASE                             */}
+   439→   439→          {/* ============================================================ */}
+   440→   440→          {phase === 'playing' && (
+   441→   441→            <motion.div
+   442→   442→              key="playing"
+   443→   443→              variants={pageVariants}
+   444→   444→              initial="initial"
+   445→   445→              animate="animate"
+   446→   446→              exit="exit"
+   447→   447→              className="flex-1 flex flex-col"
+   448→   448→            >
+   449→   449→              {/* ---- TIMER BAR (Sticky) ---- */}
+   450→   450→              <div className="sticky top-0 z-40 bg-background/90 backdrop-blur-md border-b border-purple-500/15 px-4 py-2">
+   451→   451→                <div className="max-w-6xl mx-auto flex items-center justify-between">
+   452→   452→                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+   453→   453→                    <Shield className="w-4 h-4 text-purple-400" />
+   454→   454→                    <span className="font-terminal text-xs hidden sm:inline">{teamName}</span>
+   455→   455→                  </div>
+   456→   456→                  <div
+   457→   457→                    className={`font-terminal text-2xl sm:text-3xl font-bold tracking-wider ${
+   458→   458→                      timeRemaining <= 600 ? 'timer-danger' : 'timer-glow text-foreground'
+   459→   459→                    }`}
+   460→   460→                  >
+   461→   461→                    {formatTime(Math.floor(timeRemaining))}
+   462→   462→                  </div>
+   463→   463→                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+   464→   464→                    <Trophy className="w-4 h-4 text-amber-400" />
+   465→   465→                    <span className="font-terminal text-xs">
+   466→   466→                      {getTotalScore(puzzles)}/{MAX_SCORE}
+   467→   467→                    </span>
+   468→   468→                  </div>
+   469→   469→                </div>
+   470→   470→              </div>
+   471→   471→
+   472→   472→              {/* ---- SCORE MARQUEE ---- */}
+   473→   473→              <div className="bg-secondary/30 border-b border-purple-500/10 overflow-hidden h-8 flex items-center">
+   474→   474→                {otherTeams.length > 0 ? (
+   475→   475→                  <div className="animate-marquee whitespace-nowrap font-terminal text-xs text-muted-foreground">
+   476→   476→                    {marqueeText}
+   477→   477→                    {'  |  '}
+   478→   478→                    {marqueeText}
+   479→   479→                  </div>
+   480→   480→                ) : (
+   481→   481→                  <div className="flex items-center justify-center w-full font-terminal text-xs text-muted-foreground/50">
+   482→   482→                    Be the first team to enter the verse...
+   483→   483→                  </div>
+   484→   484→                )}
+   485→   485→              </div>
+   486→   486→
+   487→   487→              {/* ---- LEVEL NAVIGATION BAR ---- */}
+   488→   488→              <div className="border-b border-purple-500/10 bg-secondary/20 px-4 py-3">
+   489→   489→                <div className="max-w-4xl mx-auto flex items-center justify-center gap-2 sm:gap-4">
+   490→   490→                  {LEVEL_CONFIG.map((lvl, idx) => {
+   491→   491→                    const isCurrent = idx + 1 === currentLevel && !showLevelCode && !showFinalVault;
+   492→   492→                    const isCompleted = isLevelCompleted(idx);
+   493→   493→                    const isLocked = isLevelLocked(idx);
+   494→   494→                    const isClickable = !isLocked && !isCurrent;
+   495→   495→
+   496→   496→                    return (
+   497→   497→                      <Tooltip key={lvl.level}>
+   498→   498→                        <TooltipTrigger asChild>
+   499→   499→                          <button
+   500→   500→                            disabled={!isClickable && !isCurrent}
+   501→   501→                            onClick={() => {
+   502→   502→                              if (isLocked) return;
+   503→   503→                              if (isCurrent) return;
+   504→   504→                              if (isCompleted) goToLevel(lvl.level);
+   505→   505→                            }}
+   506→   506→                            className={`
+   507→   507→                              flex items-center gap-1.5 sm:gap-2 px-3 py-2 sm:px-4 sm:py-2.5 rounded-lg border text-xs sm:text-sm font-medium transition-all
+   508→   508→                              ${isCurrent
+   509→   509→                                ? 'border-purple-500/60 bg-purple-500/15 text-purple-300 animate-border-glow shadow-lg shadow-purple-500/10'
+   510→   510→                                : isCompleted
+   511→   511→                                ? 'border-emerald-500/30 bg-emerald-500/5 text-emerald-400 hover:bg-emerald-500/10 cursor-pointer'
+   512→   512→                                : isLocked
+   513→   513→                                ? 'border-border/30 bg-secondary/20 text-muted-foreground/30 cursor-not-allowed'
+   514→   514→                                : 'border-border/30 bg-secondary/20 text-muted-foreground hover:bg-secondary/40 cursor-pointer'
+   515→   515→                              }
+   516→   516→                            `}
+   517→   517→                          >
+   518→   518→                            {isCompleted ? (
+   519→   519→                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+   520→   520→                            ) : isLocked ? (
+   521→   521→                              <Lock className="w-3.5 h-3.5 shrink-0" />
+   522→   522→                            ) : (
+   523→   523→                              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+   524→   524→                            )}
+   525→   525→                            <span className="hidden sm:inline">{lvl.name}</span>
+   526→   526→                            <span className="sm:hidden">L{lvl.level}</span>
+   527→   527→                          </button>
+   528→   528→                        </TooltipTrigger>
+   529→   529→                        <TooltipContent>
+   530→   530→                          <p>{lvl.name}</p>
+   531→   531→                          <p className="text-xs text-muted-foreground">
+   532→   532→                            {lvl.puzzles.length} puzzle{lvl.puzzles.length > 1 ? 's' : ''} •{' '}
+   533→   533→                            {lvl.puzzles.reduce((s, pid) => s + (PUZZLE_CONFIGS[pid]?.baseScore || 0), 0)} pts
+   534→   534→                          </p>
+   535→   535→                        </TooltipContent>
+   536→   536→                      </Tooltip>
+   537→   537→                    );
+   538→   538→                  })}
+   539→   539→                </div>
+   540→   540→              </div>
+   541→   541→
+   542→   542→              {/* ---- MAIN PUZZLE AREA ---- */}
+   543→   543→              <div className="flex-1 px-4 py-6 sm:py-8">
+   544→   544→                <div className="max-w-4xl mx-auto">
+   545→   545→                  {/* Puzzle wrapper card */}
+   546→   546→                  {currentPuzzleConfig && (
+   547→   547→                    <div className="card-3d p-5 sm:p-8">
+   548→   548→                      {/* Puzzle Header */}
+   549→   549→                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+   550→   550→                        <div>
+   551→   551→                          <div className="flex items-center gap-2 mb-1">
+   552→   552→                            <Badge variant="outline" className="text-purple-400 border-purple-500/30 text-xs font-terminal">
+   553→   553→                              {currentPuzzleId}
+   554→   554→                            </Badge>
+   555→   555→                            <Badge variant="secondary" className="text-xs font-terminal">
+   556→   556→                              L{currentLevel} • P{currentPuzzle + 1}
+   557→   557→                            </Badge>
+   558→   558→                          </div>
+   559→   559→                          <h2 className="text-xl sm:text-2xl font-bold text-foreground">
+   560→   560→                            {currentPuzzleConfig.title}
+   561→   561→                          </h2>
+   562→   562→                          <p className="text-sm text-muted-foreground mt-1">
+   563→   563→                            {currentPuzzleConfig.description}
+   564→   564→                          </p>
+   565→   565→                        </div>
+   566→   566→                        <div className="text-right shrink-0">
+   567→   567→                          <p className="text-xs text-muted-foreground mb-1">Puzzle Score</p>
+   568→   568→                          <p className="font-terminal text-lg text-amber-400">
+   569→   569→                            {currentPuzzleState?.score ?? currentPuzzleConfig.baseScore}
+   570→   570→                            <span className="text-muted-foreground/50">/{currentPuzzleConfig.baseScore}</span>
+   571→   571→                            <span className="text-muted-foreground/40 text-sm ml-1">pts</span>
+   572→   572→                          </p>
+   573→   573→                        </div>
+   574→   574→                      </div>
+   575→   575→
+   576→   576→                      <Separator className="mb-6 bg-purple-500/10" />
+   577→   577→
+   578→   578→                      {/* Hint Section */}
+   579→   579→                      <div className="mb-6">
+   580→   580→                        <div className="flex items-center gap-3 flex-wrap">
+   581→   581→                          {currentPuzzleState && !currentPuzzleState.completed && currentPuzzleState.hintsUsed < 3 && (
+   582→   582→                            <Button
+   583→   583→                              variant="outline"
+   584→   584→                              size="sm"
+   585→   585→                              onClick={() => requestHint(currentPuzzleId)}
+   586→   586→                              className="border-amber-500/30 text-amber-400 hover:bg-amber-500/10 hover:text-amber-300"
+   587→   587→                            >
+   588→   588→                              <Sparkles className="w-3.5 h-3.5 mr-1.5" />
+   589→   589→                              Use Hint {currentPuzzleState.hintsUsed + 1}{' '}
+   590→   590→                              <span className="text-red-400/80">(−{HINT_COSTS[currentPuzzleState.hintsUsed]} pts)</span>
+   591→   591→                            </Button>
+   592→   592→                          )}
+   593→   593→                          {currentPuzzleState && currentPuzzleState.hintsUsed > 0 && (
+   594→   594→                            <span className="text-xs text-muted-foreground font-terminal">
+   595→   595→                              {currentPuzzleState.hintsUsed}/3 hints used
+   596→   596→                            </span>
+   597→   597→                          )}
+   598→   598→                          {currentPuzzleState?.completed && (
+   599→   599→                            <Badge className="bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+   600→   600→                              <CheckCircle2 className="w-3 h-3 mr-1" />
+   601→   601→                              Completed
+   602→   602→                            </Badge>
+   603→   603→                          )}
+   604→   604→                        </div>
+   605→   605→                        {/* Revealed hints placeholders */}
+   606→   606→                        {currentPuzzleState &&
+   607→   607→                          currentPuzzleState.hintsUsed > 0 &&
+   608→   608→                          Array.from({ length: currentPuzzleState.hintsUsed }, (_, i) => (
+   609→   609→                            <div
+   610→   610→                              key={i}
+   611→   611→                              className="mt-2 px-3 py-2 rounded-md bg-amber-500/5 border border-amber-500/15 text-xs text-amber-300/80"
+   612→   612→                            >
+   613→   613→                              💡 Hint {i + 1} revealed
+   614→   614→                              <span className="text-muted-foreground/50 ml-2">
+   615→   615→                                (−{HINT_COSTS[i]} pts)
+   616→   616→                              </span>
+   617→   617→                            </div>
+   618→   618→                          ))}
+   619→   619→                      </div>
+   620→   620→
+   621→   621→                      {/* Puzzle Component */}
+   622→   622→                      <div className={currentPuzzleState?.completed ? 'opacity-60 pointer-events-none' : ''}>
+   623→   623→                        {(() => {
+   624→   624→                          const PuzzleComponent = PUZZLE_MAP[currentPuzzleId];
+   625→   625→                          if (!PuzzleComponent) {
+   626→   626→                            return (
+   627→   627→                              <PuzzleFallback puzzleId={currentPuzzleId} />
+   628→   628→                            );
+   629→   629→                          }
+   630→   630→                          return (
+   631→   631→                            <PuzzleComponent
+   632→   632→                              onComplete={() => completePuzzle(currentPuzzleId)}
+   633→   633→                              hintsUsed={currentPuzzleState?.hintsUsed ?? 0}
+   634→   634→                              currentScore={currentPuzzleState?.score ?? currentPuzzleConfig.baseScore}
+   635→   635→                              baseScore={currentPuzzleConfig.baseScore}
+   636→   636→                              disabled={currentPuzzleState?.completed ?? false}
+   637→   637→                              teamId={teamId || ''}
+   638→   638→                            />
+   639→   639→                          );
+   640→   640→                        })()}
+   641→   641→                      </div>
+   642→   642→                    </div>
+   643→   643→                  )}
+   644→   644→                </div>
+   645→   645→              </div>
+   646→   646→
+   647→   647→              {/* ---- LEVEL CODE POPUP (MODAL) ---- */}
+   648→   648→              <AnimatePresence>
+   649→   649→                {showLevelCode !== null && (
+   650→   650→                  <motion.div
+   651→   651→                    key="level-code-popup"
+   652→   652→                    variants={overlayVariants}
+   653→   653→                    initial="initial"
+   654→   654→                    animate="animate"
+   655→   655→                    exit="exit"
+   656→   656→                    className="fixed inset-0 z-50 overlay-backdrop flex items-center justify-center p-4"
+   657→   657→                    onClick={(e) => e.stopPropagation()}
+   658→   658→                  >
+   659→   659→                    <motion.div
+   660→   660→                      variants={modalVariants}
+   661→   661→                      initial="initial"
+   662→   662→                      animate="animate"
+   663→   663→                      exit="exit"
+   664→   664→                      className="card-3d p-8 sm:p-10 max-w-lg w-full text-center"
+   665→   665→                      onClick={(e) => e.stopPropagation()}
+   666→   666→                    >
+   667→   667→                      <div className="mb-6">
+   668→   668→                        <Trophy className="w-12 h-12 text-amber-400 mx-auto mb-4 animate-float" />
+   669→   669→                        <h2 className="text-2xl sm:text-3xl font-bold text-neon-amber mb-2">
+   670→   670→                          LEVEL {showLevelCode} COMPLETE!
+   671→   671→                        </h2>
+   672→   672→                        <p className="text-sm text-muted-foreground">
+   673→   673→                          {LEVEL_CONFIG[showLevelCode - 1]?.name}
+   674→   674→                        </p>
+   675→   675→                      </div>
+   676→   676→
+   677→   677→                      <Separator className="my-6 bg-amber-500/20" />
+   678→   678→
+   679→   679→                      <div className="mb-6">
+   680→   680→                        <p className="text-xs text-muted-foreground mb-2 tracking-wider uppercase">
+   681→   681→                          Your Level Code
+   682→   682→                        </p>
+   683→   683→                        <div className="animate-reveal-code">
+   684→   684→                          <p className="font-terminal text-2xl sm:text-3xl text-neon-purple font-bold tracking-widest px-4 py-3 rounded-lg bg-purple-500/5 border border-purple-500/20">
+   685→   685→                            &quot;{levelCodes[showLevelCode - 1]}&quot;
+   686→   686→                          </p>
+   687→   687→                        </div>
+   688→   688→                      </div>
+   689→   689→
+   690→   690→                      <div className="flex items-center justify-center gap-2 text-red-400 text-sm font-semibold mb-6">
+   691→   691→                        <AlertTriangle className="w-4 h-4" />
+   692→   692→                        <span>WRITE THIS DOWN!</span>
+   693→   693→                        <AlertTriangle className="w-4 h-4" />
+   694→   694→                      </div>
+   695→   695→
+   696→   696→                      <Button onClick={handleLevelCodeProceed} className="btn-glow w-full h-11 text-sm tracking-wider">
+   697→   697→                        {showLevelCode === LEVEL_CONFIG.length ? (
+   698→   698→                          <>
+   699→   699→                            <Lock className="w-4 h-4 mr-2" />
+   700→   700→                            Enter the Final Vault
+   701→   701→                          </>
+   702→   702→                        ) : (
+   703→   703→                          <>
+   704→   704→                            Proceed to Level {showLevelCode + 1}
+   705→   705→                            <ChevronRight className="w-4 h-4 ml-1" />
+   706→   706→                          </>
+   707→   707→                        )}
+   708→   708→                      </Button>
+   709→   709→                    </motion.div>
+   710→   710→                  </motion.div>
+   711→   711→                )}
+   712→   712→              </AnimatePresence>
+   713→   713→
+   714→   714→              {/* ---- FINAL VAULT (MODAL) ---- */}
+   715→   715→              <AnimatePresence>
+   716→   716→                {showFinalVault && phase === 'playing' && (
+   717→   717→                  <motion.div
+   718→   718→                    key="final-vault"
+   719→   719→                    variants={overlayVariants}
+   720→   720→                    initial="initial"
+   721→   721→                    animate="animate"
+   722→   722→                    exit="exit"
+   723→   723→                    className="fixed inset-0 z-50 overlay-backdrop flex items-center justify-center p-4"
+   724→   724→                    onClick={(e) => e.stopPropagation()}
+   725→   725→                  >
+   726→   726→                    <motion.div
+   727→   727→                      variants={modalVariants}
+   728→   728→                      initial="initial"
+   729→   729→                      animate="animate"
+   730→   730→                      exit="exit"
+   731→   731→                      className="card-3d p-8 sm:p-10 max-w-xl w-full text-center"
+   732→   732→                      onClick={(e) => e.stopPropagation()}
+   733→   733→                    >
+   734→   734→                      <div className="mb-6">
+   735→   735→                        <Lock className="w-14 h-14 text-purple-400 mx-auto mb-4 animate-pulse-ring" />
+   736→   736→                        <h2 className="text-2xl sm:text-3xl font-bold text-neon-purple mb-2">
+   737→   737→                          THE FINAL VAULT
+   738→   738→                        </h2>
+   739→   739→                        <p className="text-sm text-muted-foreground">
+   740→   740→                          Enter the 4 Level Codes in order to escape!
+   741→   741→                        </p>
+   742→   742→                      </div>
+   743→   743→
+   744→   744→                      {/* Code slots visual guide */}
+   745→   745→                      <div className="grid grid-cols-2 gap-3 mb-6">
+   746→   746→                        {LEVEL_CONFIG.map((lvl, idx) => (
+   747→   747→                          <div
+   748→   748→                            key={lvl.level}
+   749→   749→                            className={`code-slot ${levelCodes[idx] ? 'filled' : ''}`}
+   750→   750→                          >
+   751→   751→                            <p className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">
+   752→   752→                              Code {idx + 1}
+   753→   753→                            </p>
+   754→   754→                            <p className="text-sm font-bold">
+   755→   755→                              {levelCodes[idx] ? (
+   756→   756→                                <span className="text-purple-400">{levelCodes[idx]}</span>
+   757→   757→                              ) : (
+   758→   758→                                <span className="text-muted-foreground/40">___</span>
+   759→   759→                              )}
+   760→   760→                            </p>
+   761→   761→                          </div>
+   762→   762→                        ))}
+   763→   763→                      </div>
+   764→   764→
+   765→   765→                      <Separator className="my-5 bg-purple-500/10" />
+   766→   766→
+   767→   767→                      {/* Combined code input */}
+   768→   768→                      <div className="mb-4">
+   769→   769→                        <label className="text-xs text-muted-foreground mb-2 block tracking-wider uppercase">
+   770→   770→                          Combined Code
+   771→   771→                        </label>
+   772→   772→                        <Input
+   773→   773→                          value={vaultCode}
+   774→   774→                          onChange={(e) => {
+   775→   775→                            setVaultCode(e.target.value);
+   776→   776→                            setVaultError(false);
+   777→   777→                          }}
+   778→   778→                          onKeyDown={(e) => {
+   779→   779→                            if (e.key === 'Enter') handleVaultSubmit();
+   780→   780→                          }}
+   781→   781→                          placeholder="Enter the full code here..."
+   782→   782→                          className={`font-terminal text-center text-lg h-12 bg-secondary/50 border-purple-500/20 focus:border-purple-500/50 placeholder:text-muted-foreground/40 ${
+   783→   783→                            vaultError ? 'animate-shake border-red-500/60!' : ''
+   784→   784→                          }`}
+   785→   785→                        />
+   786→   786→                      </div>
+   787→   787→
+   788→   788→                      {vaultError && (
+   789→   789→                        <motion.p
+   790→   790→                          initial={{ opacity: 0, y: -5 }}
+   791→   791→                          animate={{ opacity: 1, y: 0 }}
+   792→   792→                          className="text-red-400 text-sm font-semibold mb-4"
+   793→   793→                        >
+   794→   794→                          INCORRECT CODE!
+   795→   795→                        </motion.p>
+   796→   796→                      )}
+   797→   797→
+   798→   798→                      <Button
+   799→   799→                        onClick={handleVaultSubmit}
+   800→   800→                        disabled={!vaultCode.trim()}
+   801→   801→                        className="btn-glow w-full h-11 text-sm tracking-wider"
+   802→   802→                      >
+   803→   803→                        <Lock className="w-4 h-4 mr-2" />
+   804→   804→                        UNLOCK
+   805→   805→                      </Button>
+   806→   806→                    </motion.div>
+   807→   807→                  </motion.div>
+   808→   808→                )}
+   809→   809→              </AnimatePresence>
+   810→   810→            </motion.div>
+   811→   811→          )}
+   812→   812→
+   813→   813→          {/* ============================================================ */}
+   814→   814→          {/*                    ADMIN PHASE                               */}
+   815→   815→          {/* ============================================================ */}
+   816→   816→          {phase === 'admin' && (
+   817→   817→            <motion.div
+   818→   818→              key="admin"
+   819→   819→              variants={pageVariants}
+   820→   820→              initial="initial"
+   821→   821→              animate="animate"
+   822→   822→              exit="exit"
+   823→   823→              className="flex-1 flex flex-col items-center justify-center px-4 py-12"
+   824→   824→            >
+   825→   825→              <div className="w-full max-w-4xl">
+   826→   826→                {/* Back button */}
+   827→   827→                <Button
+   828→   828→                  variant="ghost"
+   829→   829→                  onClick={handleReturnToLobby}
+   830→   830→                  className="mb-6 text-muted-foreground hover:text-foreground"
+   831→   831→                >
+   832→   832→                  <ArrowLeft className="w-4 h-4 mr-2" />
+   833→   833→                  Back to Game
+   834→   834→                </Button>
+   835→   835→
+   836→   836→                {!adminAuthenticated ? (
+   837→   837→                  /* ---- PASSWORD SCREEN ---- */
+   838→   838→                  <div className="card-3d p-8 sm:p-10 max-w-md mx-auto text-center">
+   839→   839→                    <Shield className="w-12 h-12 text-purple-400 mx-auto mb-4" />
+   840→   840→                    <h1 className="text-2xl font-bold text-foreground mb-2">ADMIN LOGIN</h1>
+   841→   841→                    <p className="text-sm text-muted-foreground mb-6">
+   842→   842→                      Enter the admin password to access the dashboard.
+   843→   843→                    </p>
+   844→   844→                    <div className="relative mb-4">
+   845→   845→                      <Input
+   846→   846→                        type={showAdminPassword ? 'text' : 'password'}
+   847→   847→                        value={adminPassword}
+   848→   848→                        onChange={(e) => setAdminPassword(e.target.value)}
+   849→   849→                        onKeyDown={(e) => {
+   850→   850→                          if (e.key === 'Enter') handleAdminLogin();
+   851→   851→                        }}
+   852→   852→                        placeholder="Password..."
+   853→   853→                        className="font-terminal h-12 bg-secondary/50 border-purple-500/20 focus:border-purple-500/50 pr-10"
+   854→   854→                      />
+   855→   855→                      <button
+   856→   856→                        type="button"
+   857→   857→                        onClick={() => setShowAdminPassword(!showAdminPassword)}
+   858→   858→                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+   859→   859→                      >
+   860→   860→                        {showAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+   861→   861→                      </button>
+   862→   862→                    </div>
+   863→   863→                    <Button
+   864→   864→                      onClick={handleAdminLogin}
+   865→   865→                      disabled={!adminPassword}
+   866→   866→                      className="btn-glow w-full h-11"
+   867→   867→                    >
+   868→   868→                      <Shield className="w-4 h-4 mr-2" />
+   869→   869→                      Authenticate
+   870→   870→                    </Button>
+   871→   871→                  </div>
+   872→   872→                ) : (
+   873→   873→                  /* ---- ADMIN DASHBOARD ---- */
+   874→   874→                  <div>
+   875→   875→                    <div className="flex items-center gap-3 mb-6">
+   876→   876→                      <Shield className="w-6 h-6 text-purple-400" />
+   877→   877→                      <h1 className="text-2xl font-bold text-foreground">ADMIN DASHBOARD</h1>
+   878→   878→                      <Badge variant="outline" className="ml-auto text-xs font-terminal text-muted-foreground">
+   879→   879→                        {allTeams.length} team{allTeams.length !== 1 ? 's' : ''}
+   880→   880→                      </Badge>
+   881→   881→                    </div>
+   882→   882→
+   883→   883→                    {allTeams.length === 0 ? (
+   884→   884→                      <div className="card-3d p-12 text-center text-muted-foreground">
+   885→   885→                        <Clock className="w-10 h-10 mx-auto mb-3 opacity-30" />
+   886→   886→                        <p>No teams have entered yet.</p>
+   887→   887→                      </div>
+   888→   888→                    ) : (
+   889→   889→                      <div className="card-3d overflow-hidden">
+   890→   890→                        <div className="overflow-x-auto">
+   891→   891→                          <Table>
+   892→   892→                            <TableHeader>
+   893→   893→                              <TableRow className="border-purple-500/10 hover:bg-transparent">
+   894→   894→                                <TableHead className="text-purple-300 text-xs">Team Name</TableHead>
+   895→   895→                                <TableHead className="text-purple-300 text-xs text-right">Score</TableHead>
+   896→   896→                                <TableHead className="text-purple-300 text-xs text-right">Time</TableHead>
+   897→   897→                                <TableHead className="text-purple-300 text-xs text-center">Status</TableHead>
+   898→   898→                                <TableHead className="text-purple-300 text-xs text-right">Hints</TableHead>
+   899→   899→                                <TableHead className="text-purple-300 text-xs text-right">Actions</TableHead>
+   900→   900→                              </TableRow>
+   901→   901→                            </TableHeader>
+   902→   902→                            <TableBody>
+   903→   903→                              {allTeams.map((team) => (
+   904→   904→                                <TableRow key={team.teamId} className="border-purple-500/5">
+   905→   905→                                  <TableCell className="font-medium text-foreground text-sm">
+   906→   906→                                    {team.teamName}
+   907→   907→                                  </TableCell>
+   908→   908→                                  <TableCell className="text-right font-terminal text-amber-400 text-sm">
+   909→   909→                                    {getTotalScore(team.puzzles)}/{MAX_SCORE}
+   910→   910→                                  </TableCell>
+   911→   911→                                  <TableCell className="text-right font-terminal text-xs text-muted-foreground">
+   912→   912→                                    {team.status === 'in_progress' ? (
+   913→   913→                                      (() => {
+   914→   914→                                        const rem = Math.max(
+   915→   915→                                          0,
+   916→   916→                                          GAME_DURATION - (Date.now() - team.startTime) / 1000
+   917→   917→                                        );
+   918→   918→                                        return formatTime(Math.floor(rem));
+   919→   919→                                      })()
+   920→   920→                                    ) : team.endTime ? (
+   921→   921→                                      formatTime(Math.floor((team.endTime - team.startTime) / 1000))
+   922→   922→                                    ) : (
+   923→   923→                                      '--:--:--'
+   924→   924→                                    )}
+   925→   925→                                  </TableCell>
+   926→   926→                                  <TableCell className="text-center">
+   927→   927→                                    {team.status === 'in_progress' && (
+   928→   928→                                      <Badge className="bg-amber-500/15 text-amber-400 border border-amber-500/30 text-xs">
+   929→   929→                                        In Progress
+   930→   930→                                      </Badge>
+   931→   931→                                    )}
+   932→   932→                                    {team.status === 'escaped' && (
+   933→   933→                                      <Badge className="bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-xs">
+   934→   934→                                        Escaped
+   935→   935→                                      </Badge>
+   936→   936→                                    )}
+   937→   937→                                    {team.status === 'timeout' && (
+   938→   938→                                      <Badge className="bg-red-500/15 text-red-400 border border-red-500/30 text-xs">
+   939→   939→                                        Time Out
+   940→   940→                                      </Badge>
+   941→   941→                                    )}
+   942→   942→                                  </TableCell>
+   943→   943→                                  <TableCell className="text-right font-terminal text-xs text-muted-foreground">
+   944→   944→                                    {getTotalHintsUsed(team.puzzles)}
+   945→   945→                                  </TableCell>
+   946→   946→                                  <TableCell className="text-right">
+   947→   947→                                    <Tooltip>
+   948→   948→                                      <TooltipTrigger asChild>
+   949→   949→                                        <Button
+   950→   950→                                          variant="ghost"
+   951→   951→                                          size="sm"
+   952→   952→                                          onClick={() => deleteTeam(team.teamId)}
+   953→   953→                                          className="text-red-400/60 hover:text-red-400 hover:bg-red-500/10 h-8 w-8 p-0"
+   954→   954→                                        >
+   955→   955→                                          <Trash2 className="w-4 h-4" />
+   956→   956→                                        </Button>
+   957→   957→                                      </TooltipTrigger>
+   958→   958→                                      <TooltipContent>Delete team</TooltipContent>
+   959→   959→                                    </Tooltip>
+   960→   960→                                  </TableCell>
+   961→   961→                                </TableRow>
+   962→   962→                              ))}
+   963→   963→                            </TableBody>
+   964→   964→                          </Table>
+   965→   965→                        </div>
+   966→   966→                      </div>
+   967→   967→                    )}
+   968→   968→                  </div>
+   969→   969→                )}
+   970→   970→              </div>
+   971→   971→            </motion.div>
+   972→   972→          )}
+   973→   973→
+   974→   974→          {/* ============================================================ */}
+   975→   975→          {/*                    TIME'S UP PHASE                           */}
+   976→   976→          {/* ============================================================ */}
+   977→   977→          {phase === 'timesup' && (
+   978→   978→            <motion.div
+   979→   979→              key="timesup"
+   980→   980→              variants={pageVariants}
+   981→   981→              initial="initial"
+   982→   982→              animate="animate"
+   983→   983→              exit="exit"
+   984→   984→              className="flex-1 flex flex-col items-center justify-center px-4 py-12 overlay-backdrop fixed inset-0 z-50"
+   985→   985→            >
+   986→   986→              <div className="text-center max-w-lg">
+   987→   987→                <motion.div
+   988→   988→                  initial={{ scale: 0 }}
+   989→   989→                  animate={{ scale: 1 }}
+   990→   990→                  transition={{ duration: 0.6, type: 'spring', stiffness: 100 }}
+   991→   991→                >
+   992→   992→                  <Clock className="w-20 h-20 text-red-500 mx-auto mb-6 animate-glow-red" />
+   993→   993→                </motion.div>
+   994→   994→                <h1 className="text-5xl sm:text-7xl font-bold text-neon-red mb-4 animate-glow-red">
+   995→   995→                  TIME&apos;S UP
+   996→   996→                </h1>
+   997→   997→                <p className="text-xl text-red-300/60 font-semibold mb-8 tracking-wider">
+   998→   998→                  GAME OVER
+   999→   999→                </p>
+  1000→  1000→                <Separator className="w-48 mx-auto mb-8 bg-red-500/20" />
+  1001→  1001→                <div className="mb-8">
+  1002→  1002→                  <p className="text-sm text-muted-foreground mb-2 uppercase tracking-wider">
+  1003→  1003→                    Final Score
+  1004→  1004→                  </p>
+  1005→  1005→                  <p className="font-terminal text-3xl sm:text-4xl font-bold text-amber-400">
+  1006→  1006→                    {getTotalScore(puzzles)}
+  1007→  1007→                    <span className="text-muted-foreground/40 text-lg ml-1">/ {MAX_SCORE}</span>
+  1008→  1008→                  </p>
+  1009→  1009→                </div>
+  1010→  1010→                <Button
+  1011→  1011→                  onClick={handleReturnToLobby}
+  1012→  1012→                  variant="outline"
+  1013→  1013→                  className="border-purple-500/30 text-purple-300 hover:bg-purple-500/10 h-11 px-8"
+  1014→  1014→                >
+  1015→  1015→                  Return to Lobby
+  1016→  1016→                </Button>
+  1017→  1017→              </div>
+  1018→  1018→            </motion.div>
+  1019→  1019→          )}
+  1020→  1020→
+  1021→  1021→          {/* ============================================================ */}
+  1022→  1022→          {/*                    ESCAPED PHASE                             */}
+  1023→  1023→          {/* ============================================================ */}
+  1024→  1024→          {phase === 'escaped' && (
+  1025→  1025→            <motion.div
+  1026→  1026→              key="escaped"
+  1027→  1027→              variants={pageVariants}
+  1028→  1028→              initial="initial"
+  1029→  1029→              animate="animate"
+  1030→  1030→              exit="exit"
+  1031→  1031→              className="flex-1 flex flex-col items-center justify-center px-4 py-12 fixed inset-0 z-50 overflow-hidden"
+  1032→  1032→              style={{ background: 'radial-gradient(ellipse at center, #0a1a0f 0%, #0a0a0f 70%)' }}
+  1033→  1033→            >
+  1034→  1034→              {/* Confetti particles */}
+  1035→  1035→              {confettiParticles.map((p) => (
+  1036→  1036→                <div
+  1037→  1037→                  key={p.id}
+  1038→  1038→                  className="fixed top-0 rounded-sm pointer-events-none"
+  1039→  1039→                  style={{
+  1040→  1040→                    left: `${p.left}%`,
+  1041→  1041→                    width: p.size,
+  1042→  1042→                    height: p.size * 1.5,
+  1043→  1043→                    backgroundColor: p.color,
+  1044→  1044→                    animation: `confetti ${p.duration}s ease-in ${p.delay}s infinite`,
+  1045→  1045→                    opacity: 0.8,
+  1046→  1046→                    zIndex: 0,
+  1047→  1047→                  }}
+  1048→  1048→                />
+  1049→  1049→              ))}
+  1050→  1050→
+  1051→  1051→              {/* Content */}
+  1052→  1052→              <div className="text-center max-w-lg relative z-10">
+  1053→  1053→                <motion.div
+  1054→  1054→                  initial={{ scale: 0, rotate: -360 }}
+  1055→  1055→                  animate={{ scale: 1, rotate: 0 }}
+  1056→  1056→                  transition={{ duration: 0.8, type: 'spring', stiffness: 80 }}
+  1057→  1057→                >
+  1058→  1058→                  <Trophy className="w-24 h-24 text-emerald-400 mx-auto mb-6 animate-float" />
+  1059→  1059→                </motion.div>
+  1060→  1060→
+  1061→  1061→                <motion.h1
+  1062→  1062→                  initial={{ opacity: 0, y: 20 }}
+  1063→  1063→                  animate={{ opacity: 1, y: 0 }}
+  1064→  1064→                  transition={{ delay: 0.3 }}
+  1065→  1065→                  className="text-4xl sm:text-6xl font-bold text-neon-green mb-3"
+  1066→  1066→                >
+  1067→  1067→                  ESCAPE SUCCESSFUL!
+  1068→  1068→                </motion.h1>
+  1069→  1069→
+  1070→  1070→                <motion.p
+  1071→  1071→                  initial={{ opacity: 0, y: 10 }}
+  1072→  1072→                  animate={{ opacity: 1, y: 0 }}
+  1073→  1073→                  transition={{ delay: 0.5 }}
+  1074→  1074→                  className="text-lg text-emerald-300/60 font-semibold mb-8 tracking-wider"
+  1075→  1075→                >
+  1076→  1076→                  You cracked the Hackoverse!
+  1077→  1077→                </motion.p>
+  1078→  1078→
+  1079→  1079→                <motion.div
+  1080→  1080→                  initial={{ opacity: 0 }}
+  1081→  1081→                  animate={{ opacity: 1 }}
+  1082→  1082→                  transition={{ delay: 0.7 }}
+  1083→  1083→                >
+  1084→  1084→                  <Separator className="w-48 mx-auto mb-8 bg-emerald-500/20" />
+  1085→  1085→
+  1086→  1086→                  {/* Completion Time */}
+  1087→  1087→                  {startTime && (() => {
+  1088→  1088→                    // endTime is not directly in store state, compute from localStorage
+  1089→  1089→                    const teams = allTeams;
+  1090→  1090→                    const myTeam = teams.find((t) => t.teamId === teamId);
+  1091→  1091→                    const endTime = myTeam?.endTime || Date.now();
+  1092→  1092→                    const elapsed = Math.floor((endTime - startTime) / 1000);
+  1093→  1093→                    return (
+  1094→  1094→                      <div className="mb-6">
+  1095→  1095→                        <p className="text-sm text-muted-foreground mb-2 uppercase tracking-wider">
+  1096→  1096→                          Completion Time
+  1097→  1097→                        </p>
+  1098→  1098→                        <p className="font-terminal text-2xl sm:text-3xl font-bold text-cyan-400 text-neon-cyan">
+  1099→  1099→                          {formatTime(elapsed)}
+  1100→  1100→                        </p>
+  1101→  1101→                      </div>
+  1102→  1102→                    );
+  1103→  1103→                  })()}
+  1104→  1104→
+  1105→  1105→                  {/* Final Score */}
+  1106→  1106→                  <div className="mb-8">
+  1107→  1107→                    <p className="text-sm text-muted-foreground mb-2 uppercase tracking-wider">
+  1108→  1108→                      Final Score
+  1109→  1109→                    </p>
+  1110→  1110→                    <p className="font-terminal text-3xl sm:text-4xl font-bold text-amber-400">
+  1111→  1111→                      {getTotalScore(puzzles)}
+  1112→  1112→                      <span className="text-muted-foreground/40 text-lg ml-1">/ {MAX_SCORE}</span>
+  1113→  1113→                    </p>
+  1114→  1114→                  </div>
+  1115→  1115→                </motion.div>
+  1116→  1116→
+  1117→  1117→                <motion.div
+  1118→  1118→                  initial={{ opacity: 0, y: 10 }}
+  1119→  1119→                  animate={{ opacity: 1, y: 0 }}
+  1120→  1120→                  transition={{ delay: 1.0 }}
+  1121→  1121→                >
+  1122→  1122→                  <Button
+  1123→  1123→                    onClick={handleReturnToLobby}
+  1124→  1124→                    className="btn-glow h-11 px-8 text-sm tracking-wider"
+  1125→  1125→                    style={{
+  1126→  1126→                      background: 'linear-gradient(135deg, #059669, #10b981) !important',
+  1127→  1127→                      boxShadow: '0 0 15px rgba(16, 185, 129, 0.3), 0 4px 15px rgba(0, 0, 0, 0.3)',
+  1128→  1128→                    }}
+  1129→  1129→                  >
+  1130→  1130→                    Return to Lobby
+  1131→  1131→                  </Button>
+  1132→  1132→                </motion.div>
+  1133→  1133→              </div>
+  1134→  1134→            </motion.div>
+  1135→  1135→          )}
+  1136→  1136→        </AnimatePresence>
+  1137→  1137→      </div>
+  1138→  1138→    </TooltipProvider>
+  1139→  1139→  );
+  1140→  1140→}
